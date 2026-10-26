@@ -1,16 +1,46 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
-
 #include "Web3AuthApi.h"
 
-TMap<FString, FString> SIGNER_MAP = {
-    { "mainnet", "https://signer.web3auth.io" },
-    { "testnet", "https://signer.web3auth.io" },
-    { "cyan", "https://signer-polygon.web3auth.io" },
-    { "aqua", "https://signer-polygon.web3auth.io" },
-    { "sapphire_mainnet", "https://signer.web3auth.io" },
-    { "sapphire_devnet", "https://signer.web3auth.io" }
-};
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+
+namespace
+{
+	FString TrimTrailingSlash(FString Url)
+	{
+		while (Url.EndsWith(TEXT("/")))
+		{
+			Url.LeftChopInline(1);
+		}
+		return Url;
+	}
+
+	bool IsSuccessStatus(int32 StatusCode)
+	{
+		return StatusCode >= 200 && StatusCode < 300;
+	}
+
+	FString SessionRequestToJson(const FLogoutApiRequest& SessionRequest)
+	{
+		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("key"), SessionRequest.key);
+		Body->SetStringField(TEXT("data"), SessionRequest.data);
+		Body->SetStringField(TEXT("signature"), SessionRequest.signature);
+		Body->SetNumberField(TEXT("timeout"), SessionRequest.timeout);
+		if (!SessionRequest.allowedOrigin.IsEmpty())
+		{
+			Body->SetStringField(TEXT("allowedOrigin"), SessionRequest.allowedOrigin);
+		}
+		if (!SessionRequest.sessionNamespace.IsEmpty())
+		{
+			Body->SetStringField(TEXT("namespace"), SessionRequest.sessionNamespace);
+		}
+
+		FString Out;
+		const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Out);
+		FJsonSerializer::Serialize(Body, Writer);
+		return Out;
+	}
+}
 
 UWeb3AuthApi* UWeb3AuthApi::Instance = nullptr;
 
@@ -18,135 +48,64 @@ UWeb3AuthApi* UWeb3AuthApi::GetInstance()
 {
     if (!Instance) {
         Instance = NewObject<UWeb3AuthApi>();
+        Instance->AddToRoot();
     }
     return Instance;
 }
 
-
-void UWeb3AuthApi::AuthorizeSession(const FString& key, const FString& origin, const TFunction<void(FStoreApiResponse)> callback)
+void UWeb3AuthApi::CreateSession(const FString& StorageServerUrl, const FLogoutApiRequest& SessionRequest, FOnCreateSession Callback)
 {
-    TSharedRef<IHttpRequest> request = FHttpModule::Get().CreateRequest();
-    request->SetVerb(TEXT("POST"));
-    request->SetURL(TEXT("https://session.web3auth.io/v2/store/get?key=" + key));
+    const FString Url = TrimTrailingSlash(StorageServerUrl) + TEXT("/v2/store/set");
+    TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+    Request->SetVerb(TEXT("POST"));
+    Request->SetURL(Url);
+    Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
+    Request->SetContentAsString(SessionRequestToJson(SessionRequest));
 
-    //UELog(LogTemp, Log, TEXT("key: %s"), *key);
-    //UELog(LogTemp, Log, TEXT("origin: %s"), *origin);
-    FString FormString = "key=" + key;
-    //UE_LOG(LogTemp, Log, TEXT("FormString: %s"), *FormString);
-
-    request->SetHeader(TEXT("Content-Type"), TEXT("application/x-www-form-urlencoded"));
-    request->SetHeader(TEXT("origin"), origin);
-    request->SetContentAsString(FormString);
-
-    request->OnProcessRequestComplete().BindLambda([callback](FHttpRequestPtr request, FHttpResponsePtr response, bool success) {
-        FString response_string = response->GetContentAsString();
-        FString url = request->GetURL();
-        //UE_LOG(LogTemp, Log, TEXT("Response: %s"), *response_string);
-
-        if (success && response->GetResponseCode() == EHttpResponseCodes::Ok) {
-            FStoreApiResponse api_response;
-            if (FJsonObjectConverter::JsonObjectStringToUStruct(response_string, &api_response, 0, 0)) {
-                callback(api_response);
-            }
-            else {
-                UE_LOG(LogTemp, Error, TEXT("Failed to parse response"));
-            }
+    Request->OnProcessRequestComplete().BindLambda([Callback](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected)
+    {
+        const int32 StatusCode = Response.IsValid() ? Response->GetResponseCode() : 0;
+        if (bConnected && Response.IsValid() && IsSuccessStatus(StatusCode))
+        {
+            Callback.ExecuteIfBound(true);
+            return;
         }
-        else {
-            UE_LOG(LogTemp, Error, TEXT("Request failed"));
-        }
+        UE_LOG(LogTemp, Error, TEXT("CreateSession failed (%d)"), StatusCode);
+        Callback.ExecuteIfBound(false);
     });
 
-    request->ProcessRequest();
+    Request->ProcessRequest();
 }
 
-void UWeb3AuthApi::Logout(const FLogoutApiRequest logoutApiRequest, const TFunction<void(FString)> callback)
+void UWeb3AuthApi::FetchProjectConfig(const FString& DashboardApiUrl, const FString& ProjectId, const FString& Network, const FString& BuildEnv, const FString& AaProvider, FOnProjectConfig Callback)
 {
-    TSharedRef<IHttpRequest> request = FHttpModule::Get().CreateRequest();
-    request->SetVerb(TEXT("POST"));
-    request->SetURL(TEXT("https://session.web3auth.io/v2/store/set"));
+    FString Url = FString::Printf(
+        TEXT("%s/api/v2/configuration?project_id=%s&network=%s&build_env=%s"),
+        *TrimTrailingSlash(DashboardApiUrl),
+        *FGenericPlatformHttp::UrlEncode(ProjectId),
+        *FGenericPlatformHttp::UrlEncode(Network),
+        *FGenericPlatformHttp::UrlEncode(BuildEnv));
+    if (!AaProvider.IsEmpty())
+    {
+        Url += TEXT("&aa_provider=") + FGenericPlatformHttp::UrlEncode(AaProvider);
+    }
 
-    FString FormString = "key=" + logoutApiRequest.key + "&data=" + FGenericPlatformHttp::UrlEncode(logoutApiRequest.data) + "&signature=" + logoutApiRequest.signature + "&timeout=" + FString::FromInt(logoutApiRequest.timeout);
-
-    request->SetHeader(TEXT("Content-Type"), TEXT("application/x-www-form-urlencoded"));
-    request->SetContentAsString(FormString);
-
-    request->OnProcessRequestComplete().BindLambda([callback](FHttpRequestPtr request, FHttpResponsePtr response, bool success) {
-        FString response_string = response->GetContentAsString();
-        //UE_LOG(LogTemp, Log, TEXT("Response: %s "), *response_string);
-        UE_LOG(LogTemp, Log, TEXT("Status code: %d "), response->GetResponseCode());
-
-        if (success && response->GetResponseCode() == EHttpResponseCodes::Created) {
-            callback(response_string);
+    TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+    Request->SetVerb(TEXT("GET"));
+    Request->SetURL(Url);
+    Request->OnProcessRequestComplete().BindLambda([Callback](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected)
+    {
+        const int32 StatusCode = Response.IsValid() ? Response->GetResponseCode() : 0;
+        if (bConnected && Response.IsValid() && IsSuccessStatus(StatusCode))
+        {
+            Callback.ExecuteIfBound(true, Response->GetContentAsString());
+            return;
         }
-        else {
-            UE_LOG(LogTemp, Error, TEXT("Request failed"));
-        }
-     });
-
-    request->ProcessRequest();
-}
-
-void UWeb3AuthApi::CreateSession(const FLogoutApiRequest logoutApiRequest, const TFunction<void(FString)> callback)
-{
-    TSharedRef<IHttpRequest> request = FHttpModule::Get().CreateRequest();
-    request->SetVerb(TEXT("POST"));
-    request->SetURL(TEXT("https://session.web3auth.io/v2/store/set"));
-
-    FString FormString = "key=" + logoutApiRequest.key + "&data=" + FGenericPlatformHttp::UrlEncode(logoutApiRequest.data) + "&signature=" + logoutApiRequest.signature + "&timeout=" + FString::FromInt(logoutApiRequest.timeout);
-
-    request->SetHeader(TEXT("Content-Type"), TEXT("application/x-www-form-urlencoded"));
-    request->SetContentAsString(FormString);
-
-    request->OnProcessRequestComplete().BindLambda([callback](FHttpRequestPtr request, FHttpResponsePtr response, bool success) {
-        FString response_string = response->GetContentAsString();
-        //UE_LOG(LogTemp, Log, TEXT("Response: %s "), *response_string);
-        UE_LOG(LogTemp, Log, TEXT("Status code: %d "), response->GetResponseCode());
-
-        if (success && response->GetResponseCode() == EHttpResponseCodes::Created) {
-            callback(response_string);
-        }
-        else {
-            UE_LOG(LogTemp, Error, TEXT("Request failed"));
-        }
-     });
-
-    request->ProcessRequest();
-}
-
-void UWeb3AuthApi::FetchProjectConfig(const FString& projectId, const FString& network, bool whitelist, const TFunction<void(FProjectConfigResponse)> callback)
-{
-    TSharedRef<IHttpRequest> request = FHttpModule::Get().CreateRequest();
-    request->SetVerb(TEXT("GET"));
-
-    FString baseUrl = SIGNER_MAP[network];
-    FString path = FString::Printf(TEXT("/api/configuration?project_id=%s&network=%s&whitelist=%s"),
-                                    *FGenericPlatformHttp::UrlEncode(projectId),
-                                    *FGenericPlatformHttp::UrlEncode(network),
-                                    whitelist ? TEXT("true") : TEXT("false"));
-    FString URL = baseUrl + path;
-    request->SetURL(URL);
-    //UE_LOG(LogTemp, Log, TEXT("Request URL: %s"), *URL);
-
-    request->OnProcessRequestComplete().BindLambda([callback](FHttpRequestPtr request, FHttpResponsePtr response, bool success) {
-        if (success && response->GetResponseCode() == EHttpResponseCodes::Ok) {
-            FString responseString = response->GetContentAsString();
-            //UE_LOG(LogTemp, Log, TEXT("FetchProjectConfig Response: %s"), *responseString);
-
-            FProjectConfigResponse configResponse;
-            if (FJsonObjectConverter::JsonObjectStringToUStruct(responseString, &configResponse, 0, 0)) {
-                callback(configResponse);
-            }
-            else {
-                UE_LOG(LogTemp, Error, TEXT("Failed to parse response"));
-            }
-        }
-        else {
-            UE_LOG(LogTemp, Error, TEXT("Request failed"));
-        }
+        UE_LOG(LogTemp, Error, TEXT("FetchProjectConfig failed (%d)"), StatusCode);
+        Callback.ExecuteIfBound(false, FString());
     });
 
-    request->ProcessRequest();
+    Request->ProcessRequest();
 }
 
 UWeb3AuthApi::UWeb3AuthApi()

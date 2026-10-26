@@ -23,5 +23,20 @@ To build the project for Windows, near the Play icon at the top, click Platforms
 This is how it looks like in the Windows build; it opens the default browser for the user to log in to the chosen provider (eg. Google) 
 ![Screenshot 2022-08-04 at 1 30 19 PM](https://user-images.githubusercontent.com/106652994/182770031-54a2ddf3-73c1-4670-a4a7-658ac2200cb8.png)
 
-Support for other platforms coming soon... 
+Android and iOS use the same Auth v11 login flow. Windows opens the system browser and listens on a local redirect.
+
+## Auth v11 migration
+
+This plugin targets `@web3auth/auth` v11 and wallet services v6.
+
+*   `loginProvider` is now `authConnection` (`FAuthConnection`). JWT logins use `CUSTOM`.
+*   `loginConfig` is now `authConnectionConfig` (`FAuthConnectionConfig`).
+*   `FWeb3AuthOptions.sdkUrl`, `walletSdkUrl`, and `dashboardUrl` are chosen from `buildEnv` (`/v11` auth, `/v6` wallet). `TESTING` stays unversioned.
+*   Sessions are citadel tokens (`sessionId`, `accessToken`, `refreshToken`, `idToken`) stored in the `Web3AuthDataSlot` save game. `setOptions` rehydrates through `POST /v1/auth/session`.
+*   New Blueprint calls: `getAccessToken`, `getIdentityToken`, `refreshSession`, `manageMFA`.
+*   `FMFALevel` no longer includes `DEFAULT`. Enable and manage MFA refresh the session first and send `accessToken`.
+*   Whitelabel adds `tncLink` and `privacyPolicy`.
+*   Project config is loaded from the signer-service `/api/v2/configuration` endpoint.
+
+Existing Blueprint graphs that set `loginProvider` or `loginConfig` need those pins reconnected before they will compile. 
 

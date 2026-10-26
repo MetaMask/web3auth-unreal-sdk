@@ -11,6 +11,8 @@ public class Web3AuthUnrealSDKTarget : TargetRules
 		DefaultBuildSettings = BuildSettingsVersion.Latest;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
 		bOverrideBuildEnvironment = true;
+		// Xcode 27 treats a space in Unreal 5.4's string-view literal operators as an error.
+		AdditionalCompilerArguments = "-Wno-error=deprecated-literal-operator";
 		ExtraModuleNames.AddRange( new string[] { "Web3AuthUnrealSDK" } );
 	}
 }

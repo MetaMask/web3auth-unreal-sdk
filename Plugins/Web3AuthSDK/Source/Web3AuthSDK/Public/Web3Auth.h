@@ -8,6 +8,7 @@
 #include "ECCrypto.h"
 #include "KeyStoreUtils.h"
 #include "Web3AuthApi.h"
+#include "AuthSessionManager.h"
 #include "Misc/Base64.h"
 #include "Dom/JsonValue.h"
 
@@ -43,9 +44,11 @@ enum class FPrompt : uint8
 	SELECT_ACCOUNT
 };
 
+/** Auth v11 connection. NONE means the field is omitted from the request. */
 UENUM(BlueprintType)
-enum class FProvider : uint8
+enum class FAuthConnection : uint8
 {
+	NONE,
 	GOOGLE,
 	FACEBOOK,
 	REDDIT,
@@ -61,32 +64,9 @@ enum class FProvider : uint8
 	WECHAT,
 	EMAIL_PASSWORDLESS,
 	EMAIL_PASSWORD,
-	JWT,
-    SMS_PASSWORDLESS,
-    FARCASTER
-};
-
-UENUM(BlueprintType)
-enum class FTypeOfLogin : uint8
-{
-	GOOGLE,
-	FACEBOOK,
-	REDDIT,
-	DISCORD,
-	TWITCH,
-	APPLE,
-	LINE,
-	GITHUB,
-	KAKAO,
-	LINKEDIN,
-	TWITTER,
-	WEIBO,
-	WECHAT,
-	EMAIL_PASSWORDLESS,
-	EMAIL_PASSWORD,
-	JWT,
-    SMS_PASSWORDLESS,
-    FARCASTER
+	CUSTOM,
+	SMS_PASSWORDLESS,
+	FARCASTER
 };
 
 UENUM(BlueprintType)
@@ -103,6 +83,15 @@ enum class FMFALevel : uint8
 	OPTIONAL,
 	MANDATORY,
 	NONE
+};
+
+UENUM(BlueprintType)
+enum class FConfirmationStrategy : uint8
+{
+	DEFAULT,
+	POPUP,
+	MODAL,
+	AUTO_APPROVE
 };
 
 UENUM(BlueprintType)
@@ -193,7 +182,7 @@ struct WEB3AUTHSDK_API FExtraLoginOptions
 
 	FExtraLoginOptions() {};
 
-	TSharedPtr<FJsonObject> getJsonObject() {
+	TSharedPtr<FJsonObject> getJsonObject() const {
 		TSharedPtr<FJsonObject> output = MakeShareable(new FJsonObject);
 
 		if (!domain.IsEmpty())
@@ -276,11 +265,10 @@ struct WEB3AUTHSDK_API FExtraLoginOptions
 		case FPrompt::LOGIN:
 			output->SetStringField("prompt", "login");
 			break;
-		case FPrompt::NONE:
-			output->SetStringField("prompt", "none");
-			break;
 		case FPrompt::SELECT_ACCOUNT:
-			output->SetStringField("prompt", "select_acocunt");
+			output->SetStringField("prompt", "select_account");
+			break;
+		default:
 			break;
 		}
 
@@ -289,6 +277,54 @@ struct WEB3AUTHSDK_API FExtraLoginOptions
 
 };
 
+USTRUCT(BlueprintType)
+struct FAuthConnectionConfig
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString authConnectionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FAuthConnection authConnection = FAuthConnection::NONE;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString groupedAuthConnectionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString name;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString description;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString clientId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString logoHover;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString logoLight;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString logoDark;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool mainOption = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool showOnModal = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool showOnDesktop = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool showOnMobile = true;
+
+	FAuthConnectionConfig() {};
+};
+
+/** Legacy login-config entry kept so existing sample Blueprints still compile. */
 USTRUCT(BlueprintType)
 struct FLoginConfigItem
 {
@@ -320,39 +356,42 @@ struct FLoginConfigItem
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FString logoDark;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-		bool mainOption;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-		bool showOnModal;
+		bool mainOption = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-		bool showOnDesktop;
+		bool showOnModal = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-		bool showOnMobile;
+		bool showOnDesktop = false;
 
-	FLoginConfigItem() {};
-
-	bool operator== (const FLoginConfigItem& other) {
-		return other.clientId == clientId;
-	}
-
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool showOnMobile = false;
 };
 
-
-FORCEINLINE uint32 GetTypeHash(const FLoginConfigItem& other) {
-	return GetTypeHash(other.clientId);
+FORCEINLINE uint32 GetTypeHash(const FLoginConfigItem& Item)
+{
+	return GetTypeHash(Item.clientId);
 }
-
 
 USTRUCT(BlueprintType)
 struct FLoginParams
 {
 	GENERATED_BODY()
 
+	/** Sample graphs still set this. Mapped to authConnection when that pin is left at NONE. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FString loginProvider;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FAuthConnection authConnection = FAuthConnection::NONE;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString authConnectionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString groupedAuthConnectionId;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FString dappShare;
@@ -375,31 +414,19 @@ struct FLoginParams
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
         FString dappUrl;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString loginHint;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString idToken;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString recordId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString loginSource;
+
 	FLoginParams() {};
-
-	FJsonObject getJsonObject() {
-		FJsonObject output;
-
-		if (!appState.IsEmpty())
-			output.SetStringField("appState", appState);
-
-		if (!dappShare.IsEmpty())
-			output.SetStringField("dappShare", dappShare);
-
-		if (!loginProvider.IsEmpty())
-			output.SetStringField("loginProvider", loginProvider);
-
-		if (!redirectUrl.IsEmpty())
-			output.SetStringField("redirectUrl", redirectUrl);
-
-		if (extraLoginOptions.getJsonObject() != nullptr)
-			output.SetObjectField("extraLoginOptions", extraLoginOptions.getJsonObject());
-
-		if(!dappUrl.IsEmpty())
-            output.SetStringField("dappUrl", dappUrl);
-
-		return output;
-	}
 };
 
 
@@ -430,6 +457,18 @@ struct FUserInfo
 		FString typeOfLogin;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString authConnection;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString authConnectionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString groupedAuthConnectionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString userId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FString dappShare;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
@@ -454,6 +493,10 @@ struct FUserInfo
     			&& verifier.IsEmpty()
     			&& verifierId.IsEmpty()
     			&& typeOfLogin.IsEmpty()
+    			&& authConnection.IsEmpty()
+    			&& authConnectionId.IsEmpty()
+    			&& groupedAuthConnectionId.IsEmpty()
+    			&& userId.IsEmpty()
     			&& dappShare.IsEmpty()
     			&& idToken.IsEmpty()
     			&& oAuthIdToken.IsEmpty()
@@ -598,6 +641,26 @@ struct FMfaSettings
 };
 
 USTRUCT(BlueprintType)
+struct FWalletServicesConfig
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FConfirmationStrategy confirmationStrategy = FConfirmationStrategy::DEFAULT;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FWhiteLabelData whiteLabel;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool enableKeyExport = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool bEnableKeyExportSet = false;
+
+	FWalletServicesConfig() {};
+};
+
+USTRUCT(BlueprintType)
 struct FWeb3AuthOptions
 {
 	GENERATED_BODY()
@@ -608,35 +671,56 @@ struct FWeb3AuthOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FString redirectUrl;
 
+	/** Filled from buildEnv in setOptions. Prod/staging use /v11; testing is unversioned. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-		FString sdkUrl = "https://sdk.openlogin.com/v9";
+		FString sdkUrl;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
-        FString walletSdkUrl = "https://wallet.web3auth.io/v3";
+        FString walletSdkUrl;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-		FNetwork network;
+		FString dashboardUrl;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-        FBuildEnv buildEnv;
+		FString citadelServerUrl;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString storageServerUrl;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString sessionSocketUrl;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FNetwork network = FNetwork::SAPPHIRE_MAINNET;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+        FBuildEnv buildEnv = FBuildEnv::PRODUCTION;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FWhiteLabelData whiteLabel;
 
+	/** Sample graphs still set this map. Copied into authConnectionConfig when that array is empty. */
 	UPROPERTY(BlueprintReadWrite)
 		TMap<FString, FLoginConfigItem> loginConfig;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-        FChainNamespace chainNamespace;
+		TArray<FAuthConnectionConfig> authConnectionConfig;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+        FChainNamespace chainNamespace = FChainNamespace::EIP155;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
-        bool useCoreKitKey;
+        bool useCoreKitKey = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool useSFAKey = false;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
     	FMfaSettings mfaSettings;
 
+	/** Seconds. 0 means "use the project config value, otherwise 30 days". */
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
-        int32 sessionTime = 86400;
+        int32 sessionTime = 0;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
     	FChainConfig chainConfig;
@@ -644,23 +728,62 @@ struct FWeb3AuthOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		TMap<FString, FString> originData;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool includeUserDataInToken = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString defaultChainId = TEXT("0x1");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool enableLogging = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString accountAbstractionConfig;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FWalletServicesConfig walletServicesConfig;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString sessionNamespace;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		bool useAAWithExternalWallet = false;
+
+	/** Desktop editor redirect host. Resolves to 127.0.0.1. Port is always 3000, matching the Unity sample. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString localRedirectHost = TEXT("web3auth.localtest.me");
+
 	FWeb3AuthOptions() {};
 
 	void operator= (const FWeb3AuthOptions& other) {
 		clientId = other.clientId;
 		redirectUrl = other.redirectUrl;
 		sdkUrl = other.sdkUrl;
-		redirectUrl = other.redirectUrl;
+		walletSdkUrl = other.walletSdkUrl;
+		dashboardUrl = other.dashboardUrl;
+		citadelServerUrl = other.citadelServerUrl;
+		storageServerUrl = other.storageServerUrl;
+		sessionSocketUrl = other.sessionSocketUrl;
 		network = other.network;
 		buildEnv = other.buildEnv;
 		whiteLabel = other.whiteLabel;
 		loginConfig = other.loginConfig;
+		authConnectionConfig = other.authConnectionConfig;
 		chainNamespace = other.chainNamespace;
         useCoreKitKey = other.useCoreKitKey;
+		useSFAKey = other.useSFAKey;
         mfaSettings = other.mfaSettings;
         sessionTime = other.sessionTime;
         chainConfig = other.chainConfig;
 		originData = other.originData;
+		includeUserDataInToken = other.includeUserDataInToken;
+		defaultChainId = other.defaultChainId;
+		enableLogging = other.enableLogging;
+		accountAbstractionConfig = other.accountAbstractionConfig;
+		walletServicesConfig = other.walletServicesConfig;
+		localRedirectHost = other.localRedirectHost;
+		sessionNamespace = other.sessionNamespace;
+		useAAWithExternalWallet = other.useAAWithExternalWallet;
 	}
 
 };
@@ -691,6 +814,9 @@ struct FWeb3AuthResponse
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
         FString coreKitEd25519PrivKey;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString factorKey;
+
 	FWeb3AuthResponse() {};
 
 };
@@ -717,6 +843,7 @@ public:
 DECLARE_DYNAMIC_DELEGATE_OneParam(FOnLogin, FWeb3AuthResponse, response);
 DECLARE_DYNAMIC_DELEGATE(FOnLogout);
 DECLARE_DYNAMIC_DELEGATE_OneParam(FOnMfaSetup, bool, response);
+DECLARE_DYNAMIC_DELEGATE_OneParam(FOnManageMfa, bool, response);
 
 UCLASS()
 class WEB3AUTHSDK_API UWeb3Auth : public UGameInstanceSubsystem
@@ -728,12 +855,26 @@ class WEB3AUTHSDK_API UWeb3Auth : public UGameInstanceSubsystem
 	UPROPERTY(Transient)
 	UECCrypto* crypto;
 	UPROPERTY(Transient)
-	UWeb3AuthApi* web3AuthApi = UWeb3AuthApi::GetInstance();
+	UWeb3AuthApi* web3AuthApi = nullptr;
+	UPROPERTY(Transient)
+	UAuthSessionManager* authSessionManager;
+	UPROPERTY(Transient)
+	UKeyStoreUtils* keyStoreUtils;
+	UPROPERTY(Transient)
+	TArray<FChainConfig> projectChains;
+
 	FWeb3AuthOptions web3AuthOptions;
 	FOnLogin loginEvent;
 	FOnLogout logoutEvent;
     FOnMfaSetup mfaEvent;
-    UKeyStoreUtils* keyStoreUtils;
+	FOnManageMfa manageMfaEvent;
+	FString pendingAction;
+	FString projectConfigJson;
+	FString walletConnectProjectId;
+	FString smartAccountsJson;
+	int32 projectTeamId = 0;
+	bool bProjectConfigLoaded = false;
+	double flowStartSeconds = 0.0;
 
 protected:
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
@@ -762,6 +903,9 @@ public:
 	UFUNCTION(BlueprintCallable)
         void enableMFA(FLoginParams loginParams);
 
+	UFUNCTION(BlueprintCallable)
+		void manageMFA(FLoginParams loginParams);
+
     UFUNCTION(BlueprintCallable)
         void launchWalletServices(FChainConfig chainConfig);
 
@@ -779,6 +923,18 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "Web3Auth")
         void setMfaEvent(FOnMfaSetup _event);
+
+	UFUNCTION(BlueprintCallable, Category = "Web3Auth")
+		void setManageMfaEvent(FOnManageMfa _event);
+
+	UFUNCTION(BlueprintCallable, Category = "Web3Auth")
+		FString getAccessToken();
+
+	UFUNCTION(BlueprintCallable, Category = "Web3Auth")
+		FString getIdentityToken();
+
+	UFUNCTION(BlueprintCallable, Category = "Web3Auth")
+		void refreshSession();
 
 	UFUNCTION(BlueprintCallable)
 		FString Web3AuthResponseToJsonString(FWeb3AuthResponse response) {
@@ -807,28 +963,35 @@ public:
     static void callBackFromWebAuthenticateIOS(NSString* sResult);
     #endif
 private:
-	void processRequest(FString  path, FLoginParams* loginParams, TSharedPtr<FJsonObject> extraParam);
-
 	bool bIsRequestResponse;
 	static FSignResponse signResponse;
-
-	template <typename StructType>
-	void GetJsonStringFromStruct(StructType FilledStruct, FString& StringOutput);
 
 #if PLATFORM_ANDROID
 	void CallJniVoidMethod(JNIEnv* Env, const jclass Class, jmethodID Method, ...);
 #endif
 
 	FString startLocalWebServer();
+	bool PrepareWalletRedirect(const TSharedPtr<FJsonObject>& Options, FString& OutAllowedOrigin);
 
 	bool requestAuthCallback(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete);
 	static bool requestCompleteCallback(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete);
 
-	void authorizeSession();
-	void sessionTimeout();
-	void createSession(const FString& jsonData, int32 sessionTime, bool isWalletService, const FString& allowedOrigin);
-void handleCreateSessionResponse(const FString& path, const FString& newSessionKey, bool isWalletService);
-    void fetchProjectConfig();
-	FWhiteLabelData mergeWhiteLabelData(const FWhiteLabelData& other);
-	static TMap<FString, FString> mergeMaps(const TMap<FString, FString>& map1, const TMap<FString, FString>& map2);
+	void ApplyBuildEnvUrls();
+	int32 ResolveSessionTime() const;
+	FString ResolveSessionNamespace() const;
+	FString ResolveAaProvider() const;
+	void LaunchAuthRequest(const FString& Path, FLoginParams LoginParams, bool bHasLoginParams);
+	TSharedPtr<FJsonObject> BuildOptionsJson(bool bForManageMfa, bool bIncludeProjectChains) const;
+	void OpenHashedUrl(const FString& BaseUrl, const FString& Path, const TSharedRef<FJsonObject>& HashParams);
+	bool ParseAuthorizedPayload(const FString& Payload);
+	TSharedPtr<FJsonObject> BuildLoginParamsJson(const FLoginParams& LoginParams) const;
+	void CreateEncryptedSession(const FString& JsonData, const FString& SessionKey, const FString& AllowedOrigin, FOnCreateSession Callback);
+	void OpenExternalUrl(const FString& Url);
+	void ApplyProjectConfig(const FString& Json);
+	void MergeWalletUi(const TSharedPtr<FJsonObject>& WalletUi);
+	void AuthorizeStoredSession();
+	void HandleAuthorizedPayload(const FString& Payload);
+	FWhiteLabelData mergeWhiteLabelData(const FWhiteLabelData& other) const;
+	void TrackEvent(const FString& EventName, const TMap<FString, FString>& Properties = TMap<FString, FString>()) const;
+	void TrackEvent(const FString& EventName, const FString& Key, const FString& Value) const;
 };

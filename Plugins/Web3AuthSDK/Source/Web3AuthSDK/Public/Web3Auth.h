@@ -44,7 +44,7 @@ enum class FPrompt : uint8
 	SELECT_ACCOUNT
 };
 
-/** Auth v11 connection. NONE means the field is omitted from the request. */
+/** Auth connection. NONE means the field is omitted from the request. */
 UENUM(BlueprintType)
 enum class FAuthConnection : uint8
 {
@@ -236,11 +236,11 @@ struct WEB3AUTHSDK_API FExtraLoginOptions
 		if (!redirect_uri.IsEmpty())
 			output->SetStringField("redirect_uri", redirect_uri);
 
-
 		if (output->Values.IsEmpty()) {
 			return nullptr;
 		}
 
+		output->SetStringField(TEXT("flow_type"), TEXT("code"));
 		output->SetBoolField("isVerifierIdCaseSensitive", isVerifierIdCaseSensitive);
 
 		switch (display) {
@@ -671,7 +671,7 @@ struct FWeb3AuthOptions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FString redirectUrl;
 
-	/** Filled from buildEnv in setOptions. Prod/staging use /v11; testing is unversioned. */
+	/** Filled from buildEnv in setOptions. Prod/staging use /v12 auth and /v7 wallet; testing is unversioned. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 		FString sdkUrl;
 
@@ -751,6 +751,7 @@ struct FWeb3AuthOptions
 
 	/** Desktop editor redirect host. Resolves to 127.0.0.1. Port is always 3000, matching the Unity sample. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		// Must match a dashboard allowlisted URL. Mainnet blocks localhost; use localtest.me (resolves to 127.0.0.1).
 		FString localRedirectHost = TEXT("web3auth.localtest.me");
 
 	FWeb3AuthOptions() {};

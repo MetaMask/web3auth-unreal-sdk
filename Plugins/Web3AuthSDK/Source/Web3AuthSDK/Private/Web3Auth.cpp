@@ -44,11 +44,11 @@ namespace
 		}
 
 		const bool bStaging = BuildEnv == FBuildEnv::STAGING;
-		Urls.Sdk = bStaging ? TEXT("https://staging-auth.web3auth.io/v11") : TEXT("https://auth.web3auth.io/v11");
-		Urls.Wallet = bStaging ? TEXT("https://staging-wallet.web3auth.io/v6") : TEXT("https://wallet.web3auth.io/v6");
+		Urls.Sdk = bStaging ? TEXT("https://staging-auth.web3auth.io/v12") : TEXT("https://auth.web3auth.io/v12");
+		Urls.Wallet = bStaging ? TEXT("https://staging-wallet.web3auth.io/v7") : TEXT("https://wallet.web3auth.io/v7");
 		Urls.Dashboard = bStaging
-			? TEXT("https://staging-account.web3auth.io/v11/wallet/account")
-			: TEXT("https://account.web3auth.io/v11/wallet/account");
+			? TEXT("https://staging-account.web3auth.io/v12/wallet/account")
+			: TEXT("https://account.web3auth.io/v12/wallet/account");
 		Urls.Citadel = TEXT("https://api.web3auth.io/citadel-service");
 		Urls.Storage = TEXT("https://api.web3auth.io/session-service");
 		Urls.Socket = TEXT("https://session.web3auth.io");
@@ -472,6 +472,8 @@ TSharedPtr<FJsonObject> UWeb3Auth::BuildLoginParamsJson(const FLoginParams& Logi
 	}
 	if (Extra.IsValid())
 	{
+		// Match Unity: ExtraLoginOptions.flow_type is always "code".
+		Extra->SetStringField(TEXT("flow_type"), TEXT("code"));
 		Params->SetObjectField(TEXT("extraLoginOptions"), Extra);
 	}
 
@@ -1169,7 +1171,7 @@ FString UWeb3Auth::startLocalWebServer() {
 	httpRoutes.Empty();
 	httpServerModule.StopAllListeners();
 
-	// Same fixed editor redirect as the Unity sample: http://web3auth.localtest.me:3000
+	// Same allowlisted editor redirect as the Unity sample (mainnet dashboard rejects localhost).
 	static constexpr int32 LocalRedirectPort = 3000;
 	FString Host = web3AuthOptions.localRedirectHost.TrimStartAndEnd();
 	if (Host.IsEmpty())

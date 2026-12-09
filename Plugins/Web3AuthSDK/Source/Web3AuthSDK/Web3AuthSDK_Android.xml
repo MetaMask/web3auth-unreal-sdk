@@ -58,9 +58,7 @@ https://docs.unrealengine.com/en-US/SharingAndReleasing/Mobile/UnrealPluginLangu
                     <category android:name="android.intent.category.BROWSABLE" />
 
                     <data
-                        android:host="com.torus.Web3AuthUnity"
-                        android:pathPattern="/*"
-                        android:pathPrefix="/auth"
+                        android:host="com.torus.web3authunreal"
                         android:scheme="torusapp" />
                   </intent-filter>
                 </addElements>

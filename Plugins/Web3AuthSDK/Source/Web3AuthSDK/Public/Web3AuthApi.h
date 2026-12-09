@@ -4,9 +4,11 @@
 #include "Http.h"
 #include "JsonUtilities.h"
 #include "GenericPlatform/GenericPlatformHttp.h"
-#include "Web3AuthApi.generated.h"
 
-extern TMap<FString, FString> SIGNER_MAP;
+DECLARE_DELEGATE_OneParam(FOnCreateSession, bool);
+DECLARE_DELEGATE_TwoParams(FOnProjectConfig, bool, FString);
+
+#include "Web3AuthApi.generated.h"
 
 UENUM(BlueprintType)
 enum class FLanguage : uint8
@@ -19,7 +21,6 @@ enum class FThemeModes : uint8
 {
 	light, dark
 };
-
 
 USTRUCT()
 struct FWhitelistResponse
@@ -60,7 +61,13 @@ struct FWhiteLabelData
     	FString appUrl;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
-    	bool useLogoLoader;
+    	bool useLogoLoader = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString tncLink;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+		FString privacyPolicy;
 
 	FWhiteLabelData() {};
 
@@ -73,34 +80,15 @@ struct FWhiteLabelData
 		theme = other.theme;
 		appUrl = other.appUrl;
 		useLogoLoader = other.useLogoLoader;
+		tncLink = other.tncLink;
+		privacyPolicy = other.privacyPolicy;
 	}
 
 	bool IsEmpty() const
 	{
-		return appName.IsEmpty() && logoLight.IsEmpty() && logoDark.IsEmpty() && appUrl.IsEmpty() && theme.Num() == 0;
+		return appName.IsEmpty() && logoLight.IsEmpty() && logoDark.IsEmpty() && appUrl.IsEmpty()
+			&& theme.Num() == 0 && tncLink.IsEmpty() && privacyPolicy.IsEmpty();
 	}
-
-};
-
-USTRUCT()
-struct FProjectConfigResponse
-{
-    GENERATED_BODY()
-
-    UPROPERTY()
-    FWhiteLabelData whitelabel;
-
-    UPROPERTY()
-    bool sms_otp_enabled;
-
-    UPROPERTY()
-    bool wallet_connect_enabled;
-
-    UPROPERTY()
-    FString wallet_connect_project_id;
-
-    UPROPERTY()
-    FWhitelistResponse whitelist;
 };
 
 USTRUCT()
@@ -112,7 +100,7 @@ struct FStoreApiResponse
         FString message;
 
     UPROPERTY()
-        bool success;
+        bool success = false;
 };
 
 USTRUCT()
@@ -130,10 +118,13 @@ struct FLogoutApiRequest
         FString signature;
 
     UPROPERTY()
-        int32 timeout;
+        int32 timeout = 0;
 
     UPROPERTY()
         FString allowedOrigin;
+
+    UPROPERTY()
+        FString sessionNamespace;
 };
 
 USTRUCT()
@@ -143,6 +134,36 @@ struct FSessionResponse
 
     UPROPERTY()
     FString sessionId;
+
+    UPROPERTY()
+    FString accessToken;
+
+    UPROPERTY()
+    FString refreshToken;
+
+    UPROPERTY()
+    FString idToken;
+};
+
+USTRUCT()
+struct FRedirectResponse
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    FString actionType;
+
+    UPROPERTY()
+    FString sessionId;
+
+    UPROPERTY()
+    FString accessToken;
+
+    UPROPERTY()
+    FString refreshToken;
+
+    UPROPERTY()
+    FString idToken;
 };
 
 USTRUCT(BlueprintType)
@@ -152,7 +173,7 @@ struct FSignResponse
 
 public:
     UPROPERTY()
-    bool success;
+    bool success = false;
 
     UPROPERTY()
     FString result;
@@ -176,22 +197,12 @@ class WEB3AUTHSDK_API UWeb3AuthApi : public UObject
 public:
     static UWeb3AuthApi* GetInstance();
 
-    // Authorize the user session
-    void AuthorizeSession(const FString& key, const FString& origin, const TFunction<void(FStoreApiResponse)> callback);
+    void CreateSession(const FString& StorageServerUrl, const FLogoutApiRequest& SessionRequest, FOnCreateSession Callback);
 
-    // Logout the user session
-    void Logout(const FLogoutApiRequest logoutApiRequest, const TFunction<void(FString)> callback);
-
-    // Create the user session
-    void CreateSession(const FLogoutApiRequest logoutApiRequest, const TFunction<void(FString)> callback);
-
-    // Fetch the project config API
-    void FetchProjectConfig(const FString& key, const FString& network, bool whitelist, const TFunction<void(FProjectConfigResponse)> callback);
+    void FetchProjectConfig(const FString& DashboardApiUrl, const FString& ProjectId, const FString& Network, const FString& BuildEnv, const FString& AaProvider, FOnProjectConfig Callback);
 
 private:
-    // Private constructor to enforce singleton pattern
     UWeb3AuthApi();
 
-    // Singleton instance of the Web3AuthApi class
     static UWeb3AuthApi* Instance;
 };
